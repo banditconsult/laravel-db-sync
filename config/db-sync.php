@@ -15,6 +15,35 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Production Database Connection (for remote backup/sync)
+    |--------------------------------------------------------------------------
+    */
+    'production' => [
+        'host' => env('DB_SYNC_PRODUCTION_HOST'),
+        'port' => env('DB_SYNC_PRODUCTION_PORT', 3306),
+        'database' => env('DB_SYNC_PRODUCTION_DATABASE'),
+        'username' => env('DB_SYNC_PRODUCTION_USERNAME'),
+        'password' => env('DB_SYNC_PRODUCTION_PASSWORD'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | SSH Tunnel Configuration (for remote database access)
+    |--------------------------------------------------------------------------
+    */
+    'ssh' => [
+        'enabled' => env('DB_SYNC_SSH_ENABLED', false),
+        'host' => env('DB_SYNC_SSH_HOST'),
+        'user' => env('DB_SYNC_SSH_USER'),
+        'port' => env('DB_SYNC_SSH_PORT', 22),
+        // Comma-separated list of SSH key names to try (in ~/.ssh/)
+        'keys' => env('DB_SYNC_SSH_KEYS', 'id_rsa'),
+        // Local port for SSH tunnel
+        'local_port' => env('DB_SYNC_SSH_LOCAL_PORT', 33066),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Sync Direction
     |--------------------------------------------------------------------------
     | Options: 'down' (source -> target), 'up' (target -> source), 
