@@ -33,6 +33,10 @@ trait UsesSSHTunnel
             throw new \Exception('No SSH key found. Set DB_SYNC_SSH_KEYS in your .env file.');
         }
 
+        // Kill any stale tunnel on this port (e.g. from a previous timed-out request)
+        exec("pkill -f 'ssh.*{$localPort}.*{$sshHost}' 2>/dev/null");
+        sleep(1);
+
         $command = sprintf(
             'ssh -f -N -L %d:%s:%d -i %s -p %d -o StrictHostKeyChecking=no -o ExitOnForwardFailure=yes %s@%s',
             $localPort,

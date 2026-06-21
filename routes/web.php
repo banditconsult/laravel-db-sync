@@ -1,0 +1,18 @@
+<?php
+
+use BanditConsult\DbSync\Http\Controllers\DbSyncController;
+use Illuminate\Support\Facades\Route;
+
+Route::group([
+    'prefix'     => config('db-sync.ui.route_prefix', 'db-sync'),
+    'middleware' => config('db-sync.ui.middleware', ['web', 'auth']),
+    'as'         => 'db-sync.',
+], function () {
+    Route::get('/', [DbSyncController::class, 'index'])->name('index');
+    Route::post('/backup', [DbSyncController::class, 'backup'])->name('backup');
+    Route::post('/restore', [DbSyncController::class, 'restore'])->name('restore');
+    Route::get('/sync/preview', [DbSyncController::class, 'previewSync'])->name('sync.preview');
+    Route::get('/sync/preview-to-production', [DbSyncController::class, 'previewSyncToProduction'])->name('sync.preview-to-production');
+    Route::post('/sync', [DbSyncController::class, 'sync'])->name('sync');
+    Route::delete('/backup', [DbSyncController::class, 'delete'])->name('delete');
+});

@@ -109,6 +109,10 @@ return [
     'backup_retention_days' => 7,
     'backup_path' => storage_path('db-backups'),
 
+    // Full path to mysqldump binary. Set this if PHP can't find mysqldump in its PATH.
+    // e.g. '/usr/local/bin/mysqldump' or '/Users/you/Library/Application Support/Herd/bin/mysqldump'
+    'mysqldump_path' => env('DB_SYNC_MYSQLDUMP_PATH', 'mysqldump'),
+
     /*
     |--------------------------------------------------------------------------
     | Performance Settings
@@ -157,6 +161,8 @@ return [
     'ui' => [
         'enabled' => true,
         'route_prefix' => 'db-sync',
-        'middleware' => ['web', 'auth'], // Add your auth middleware
+        'middleware' => ['web', 'auth'],
+        // Override with your own layout: e.g. 'layouts.app'
+        'layout' => null,
     ],
 ];
