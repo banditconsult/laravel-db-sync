@@ -16,12 +16,20 @@ class DbSyncController extends Controller
         'personal_access_tokens', 'db_sync_backups', 'db_sync_logs', 'db_sync_tracking',
     ];
 
+    public function docs()
+    {
+        $readmePath = __DIR__ . '/../../../README.md';
+        $markdown = file_exists($readmePath) ? file_get_contents($readmePath) : '# Documentation not found';
+
+        return view('db-sync::docs', compact('markdown'));
+    }
+
     public function index()
     {
         $backupPath = config('db-sync.backup_path', storage_path('db-backups'));
         $files = glob($backupPath . '/*.zip') ?: [];
 
-        $knownPrefixes = ['pre-sync-from-production', 'pre-sync-to-production', 'production', 'local'];
+        $knownPrefixes = ['pre-sync-from-production', 'pre-push-to-production', 'pre-sync-to-production', 'production', 'local'];
 
         $backups = array_map(function ($file) use ($knownPrefixes) {
             $filename = basename($file);
@@ -230,12 +238,15 @@ class DbSyncController extends Controller
         }
 
         try {
+            // Replace any existing rollback snapshot for this direction with a fresh one
+            $this->deleteOldRollbackBackups('pre-sync-from-production');
+
             $exitCode = Artisan::call('db:sync', ['--from' => $environment, '--force' => true]);
 
             if ($exitCode === 0) {
-                $this->deletePreSyncBackups();
+                // Keep pre-sync-from-production-*.zip for rollback — do NOT delete it
                 return redirect()->route('db-sync.index')
-                    ->with('success', "Synced from latest {$environment} backup.");
+                    ->with('success', "Synced from {$environment}. A rollback snapshot was saved.");
             }
 
             return redirect()->route('db-sync.index')->with('error', 'Sync failed. Check logs for details.');
@@ -253,19 +264,58 @@ class DbSyncController extends Controller
             $backupManager = new \BanditConsult\DbSync\Services\BackupManager();
             $backupManager->setLogger(fn ($msg) => \Illuminate\Support\Facades\Log::info('[db-sync] ' . $msg));
 
-            // Dump local DB and label it as pre-sync-to-production (serves as the push payload)
-            $pushFile = $backupManager->backup('local', 'pre-sync-to-production');
+            // Replace any existing rollback snapshot for this direction with a fresh one
+            $this->deleteOldRollbackBackups('pre-push-to-production');
 
-            // Import that dump into production via SSH tunnel
-            $backupManager->restoreToProduction($pushFile);
+            // Snapshot production BEFORE we overwrite it — this is the rollback point
+            $backupManager->backup('production', 'pre-push-to-production');
 
-            $this->deletePreSyncBackups();
+            // Dump local and push it to production
+            $localDump = $backupManager->backup('local', 'local');
+            $backupManager->restoreToProduction($localDump);
 
             return redirect()->route('db-sync.index')
-                ->with('success', 'Local database pushed to production successfully.');
+                ->with('success', 'Local database pushed to production. A production rollback snapshot was saved.');
         } catch (\Exception $e) {
             return redirect()->route('db-sync.index')
                 ->with('error', 'Push to production failed: ' . $e->getMessage());
+        }
+    }
+
+    public function rollback(Request $request): \Illuminate\Http\RedirectResponse
+    {
+        set_time_limit(600);
+
+        $filename   = basename($request->input('filename', ''));
+        $backupPath = config('db-sync.backup_path', storage_path('db-backups'));
+        $fullPath   = $backupPath . '/' . $filename;
+
+        if (!$filename || !file_exists($fullPath)) {
+            return redirect()->route('db-sync.index')->with('error', 'Rollback file not found.');
+        }
+
+        try {
+            $backupManager = new \BanditConsult\DbSync\Services\BackupManager();
+            $backupManager->setLogger(fn ($msg) => \Illuminate\Support\Facades\Log::info('[db-sync] ' . $msg));
+
+            if (str_starts_with($filename, 'pre-push-to-production-')) {
+                // Restore production to what it was before the push
+                $backupManager->restoreToProduction($fullPath);
+                $target = 'production';
+            } else {
+                // Restore local to what it was before the sync from production
+                $backupManager->restore($fullPath);
+                $target = 'local';
+            }
+
+            // Delete the rollback file after using it
+            @unlink($fullPath);
+
+            return redirect()->route('db-sync.index')
+                ->with('success', "Rollback applied to {$target} successfully.");
+        } catch (\Exception $e) {
+            return redirect()->route('db-sync.index')
+                ->with('error', 'Rollback failed: ' . $e->getMessage());
         }
     }
 
@@ -450,16 +500,15 @@ class DbSyncController extends Controller
         return null;
     }
 
-    private function deletePreSyncBackups(): void
+    private function deleteOldRollbackBackups(string $prefix): void
     {
         $backupPath = config('db-sync.backup_path', storage_path('db-backups'));
-        $patterns = [
-            '/pre-sync-from-production-*.zip',
-            '/pre-sync-to-production-*.zip',
-            '/*local-pre-sync*.zip', // backward compat with old naming
-        ];
-        foreach ($patterns as $pattern) {
-            foreach (glob($backupPath . $pattern) ?: [] as $file) {
+        foreach (glob($backupPath . '/' . $prefix . '-*.zip') ?: [] as $file) {
+            @unlink($file);
+        }
+        // backward compat: also clear old local-pre-sync-*.zip naming
+        if ($prefix === 'pre-sync-from-production') {
+            foreach (glob($backupPath . '/local-pre-sync-*.zip') ?: [] as $file) {
                 @unlink($file);
             }
         }

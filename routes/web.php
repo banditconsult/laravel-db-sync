@@ -9,10 +9,12 @@ Route::group([
     'as'         => 'db-sync.',
 ], function () {
     Route::get('/', [DbSyncController::class, 'index'])->name('index');
+    Route::get('/docs', [DbSyncController::class, 'docs'])->name('docs');
     Route::post('/backup', [DbSyncController::class, 'backup'])->name('backup');
     Route::post('/restore', [DbSyncController::class, 'restore'])->name('restore');
     Route::get('/sync/preview', [DbSyncController::class, 'previewSync'])->name('sync.preview');
     Route::get('/sync/preview-to-production', [DbSyncController::class, 'previewSyncToProduction'])->name('sync.preview-to-production');
     Route::post('/sync', [DbSyncController::class, 'sync'])->name('sync');
+    Route::post('/rollback', [DbSyncController::class, 'rollback'])->name('rollback');
     Route::delete('/backup', [DbSyncController::class, 'delete'])->name('delete');
 });
