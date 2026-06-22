@@ -229,6 +229,67 @@ php artisan db:backup:cleanup --force
 
 ---
 
+## Background Queue
+
+All heavy operations (backup, restore, sync, rollback) are dispatched as Laravel jobs so they run in the background — no PHP timeout, no browser waiting.
+
+### Requirements
+
+Set your queue connection to anything other than `sync` in `.env`:
+
+```env
+QUEUE_CONNECTION=database   # or redis, etc.
+```
+
+The `jobs` table must exist (`php artisan queue:table && php artisan migrate` if it doesn't).
+
+### How the worker is managed
+
+The package manages a queue worker (`php artisan queue:work`) for the `db-sync` queue. You control it from the status bar at the top of `/db-sync`:
+
+| Control | What it does |
+|---|---|
+| **Start Worker** | Spawns a **persistent** worker that stays running until you click Stop. Green dot stays green. |
+| **Stop Worker** | Sends `SIGTERM` — worker exits cleanly after finishing any in-progress job. |
+
+The worker is also **auto-started** when you click Backup, Restore, or Sync without a worker running. In that case it starts with `--stop-when-empty` and exits automatically once the queue is empty. The page reloads automatically when the job finishes so new files appear in the list.
+
+### Queue status bar
+
+The status bar at the top of `/db-sync` polls every 3 seconds and shows:
+
+- **Green dot** = worker running (persistent), **grey dot** = worker stopped
+- **Spinning indicator + count** = jobs waiting to be processed (click to expand the list)
+- **Recent activity row** — last 8 job events from the worker log:
+  - `✓` green = job completed successfully
+  - `●` purple (pulsing) = job was running at that moment
+  - `✗` red = job failed
+  - **Clear** link — truncates the worker log and removes all activity pills instantly
+- **Red badge** = failed jobs — click to expand error details
+
+### Worker logs
+
+Worker output is appended to `storage/logs/db-sync-worker.log`.
+
+### Queue config
+
+```php
+// config/db-sync.php
+'queue' => [
+    'connection' => env('DB_SYNC_QUEUE_CONNECTION', env('QUEUE_CONNECTION', 'database')),
+    'name'       => env('DB_SYNC_QUEUE_NAME', 'db-sync'),
+],
+```
+
+You can isolate the package onto its own connection if needed:
+
+```env
+DB_SYNC_QUEUE_CONNECTION=redis
+DB_SYNC_QUEUE_NAME=db-sync
+```
+
+---
+
 ## Rollback
 
 Every sync automatically saves a rollback snapshot before making any changes. If a sync produces unexpected results you can undo it in one click from the UI.

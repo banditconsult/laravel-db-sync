@@ -155,6 +155,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Queue Settings
+    |--------------------------------------------------------------------------
+    | Jobs are dispatched to the queue named below. Set the connection to
+    | 'database' (default), 'redis', or any other configured driver.
+    | The worker is managed from the Web UI (/db-sync) or via the CLI.
+    |
+    | Required: QUEUE_CONNECTION must NOT be 'sync' for background processing.
+    | Recommended .env: QUEUE_CONNECTION=database
+    */
+    'queue' => [
+        'connection' => env('DB_SYNC_QUEUE_CONNECTION', env('QUEUE_CONNECTION', 'database')),
+        'name'       => env('DB_SYNC_QUEUE_NAME', 'db-sync'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | UI Settings
     |--------------------------------------------------------------------------
     */

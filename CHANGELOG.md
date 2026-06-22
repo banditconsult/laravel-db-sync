@@ -5,6 +5,56 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.4.0] — 2026-06-22
+
+### Added
+- **Clear worker log** — A "Clear" link in the Recent activity row truncates `storage/logs/db-sync-worker.log` and removes all activity pills from the UI instantly via `POST /db-sync/queue/clear-log`
+
+---
+
+## [1.3.0] — 2026-06-22
+
+### Added
+- **Two-mode worker** — `Start Worker` now spawns a persistent worker (no `--stop-when-empty`) that stays alive until `Stop Worker` is clicked. Buttons dispatched without a running worker auto-start a temporary worker with `--stop-when-empty` that exits when the queue is empty
+- **Auto page reload** — After a job is dispatched from the UI (Backup, Restore, Sync), the page polls rapidly and reloads automatically when the queue empties so new files appear without a manual refresh
+- **Backup buttons converted to `fetch`** — Backup Local / Backup Production no longer do a full page POST; they dispatch via `fetch` and show an optimistic entry in the pending job list immediately
+- **Pending job list** — Click the "N jobs queued" badge to expand a list showing each queued job by name, status (waiting/processing), and queued time
+- **Activity legend** — The Recent row now shows inline colour keys: `✓` green = done, `●` purple = running, `✗` red = failed
+- **`db_sync_backups` table cleanup on delete** — Deleting a backup file now also removes the corresponding row from `db_sync_backups`; same cleanup applied in `deleteOldRollbackBackups()` and `RollbackJob`
+
+### Fixed
+- **`queueStatus()` 500 error on `failed_jobs.uuid`** — The column is `id` in some Laravel versions; now detects at runtime which column exists
+- **"Starting…" button stuck permanently** — The 500 error above caused the JS `poll()` to fail silently, leaving `starting = true` forever. Fixed by the query fix above plus a 7-second safety timeout that resets the button regardless
+- **`queueStatus()` wrapped in try/catch** — Any unexpected DB error now returns a graceful JSON response instead of a 500, so the UI status bar always recovers
+
+---
+
+## [1.2.0] — 2026-06-22
+
+### Added
+- **Background queue** — All heavy operations now dispatch Laravel jobs instead of running inline in the HTTP request, eliminating PHP timeout issues on large databases
+- **Five job classes** in `BanditConsult\DbSync\Jobs\`:
+  - `BackupJob` — wraps `BackupManager::backup()`
+  - `RestoreJob` — wraps `BackupManager::restore()`
+  - `SyncFromProductionJob` — clears old rollback snapshot then calls `SyncEngine::sync('production')`
+  - `SyncToProductionJob` — clears old snapshot, backs up production, dumps local, calls `BackupManager::restoreToProduction()`
+  - `RollbackJob` — calls `restoreToProduction()` or `restore()` based on filename prefix, then deletes the snapshot
+- **Queue worker management** in `DbSyncController`:
+  - `queueStatus()` (`GET /db-sync/queue/status`) — returns JSON: `running`, `pending`, `processing`, `failed[]`
+  - `queueStart()` (`POST /db-sync/queue/start`) — spawns `queue:work` as a background process; PID stored in `storage/db-backups/.worker.pid`
+  - `queueStop()` (`POST /db-sync/queue/stop`) — sends SIGTERM to the worker process
+  - `ensureWorkerRunning()` — auto-starts worker after every job dispatch (no manual intervention needed)
+- **Live queue status bar** in the UI — polls `/db-sync/queue/status` every 3 seconds via Alpine.js `fetch`; shows worker status dot, pending job count with spinner, failed job count with expandable error dropdown; Start/Stop Worker buttons
+- **`queue` block in `config/db-sync.php`** — `connection` (defaults to `QUEUE_CONNECTION`) and `name` (defaults to `db-sync`)
+- **Worker log file** — worker stdout/stderr appended to `storage/logs/db-sync-worker.log`
+
+### Changed
+- `backup()`, `restore()`, `sync()`, `rollback()` controller actions now dispatch jobs and return immediately with a "queued" flash message instead of blocking until completion
+- `QUEUE_CONNECTION` changed from `sync` to `database` in the host app `.env` (required for background processing)
+- All jobs set `$timeout = 600` and `$tries = 1`
+
+---
+
 ## [1.1.0] — 2026-06-21
 
 ### Added

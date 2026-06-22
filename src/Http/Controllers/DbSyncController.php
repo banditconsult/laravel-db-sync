@@ -2,9 +2,14 @@
 
 namespace BanditConsult\DbSync\Http\Controllers;
 
+use BanditConsult\DbSync\Jobs\BackupJob;
+use BanditConsult\DbSync\Jobs\RestoreJob;
+use BanditConsult\DbSync\Jobs\RollbackJob;
+use BanditConsult\DbSync\Jobs\SyncFromProductionJob;
+use BanditConsult\DbSync\Jobs\SyncToProductionJob;
+use BanditConsult\DbSync\Models\DbSyncBackups;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use ZipArchive;
 
@@ -66,41 +71,34 @@ class DbSyncController extends Controller
     public function backup(Request $request)
     {
         $environment = $request->input('environment', 'local');
-        $flag = $environment === 'production' ? '--production' : '--local';
+        $connection  = $environment === 'production' ? 'production' : 'local';
 
-        try {
-            $exitCode = Artisan::call('db:backup', [$flag => true]);
+        BackupJob::dispatch(dbConnection: $connection, environment: $environment)
+            ->onConnection($this->queueConnection())
+            ->onQueue($this->queueName());
 
-            $msg = $exitCode === 0
-                ? ucfirst($environment) . ' backup created successfully.'
-                : 'Backup failed. Check logs for details.';
+        $this->ensureWorkerRunning();
 
-            return back()->with($exitCode === 0 ? 'success' : 'error', $msg);
-        } catch (\Exception $e) {
-            return back()->with('error', 'Backup failed: ' . $e->getMessage());
-        }
+        return back()->with('success', ucfirst($environment) . ' backup queued — running in the background.');
     }
 
     public function restore(Request $request)
     {
-        $filename = $request->input('filename');
-        $env = str_starts_with($filename, 'production-') ? 'production' : 'local';
+        $filename   = $request->input('filename');
+        $backupPath = config('db-sync.backup_path', storage_path('db-backups'));
+        $fullPath   = $backupPath . '/' . basename($filename);
 
-        try {
-            $exitCode = Artisan::call('db:restore', [
-                "--{$env}" => true,
-                '--backup' => $filename,
-                '--force'  => true,
-            ]);
-
-            $msg = $exitCode === 0
-                ? "Database restored from {$filename}."
-                : 'Restore failed. Check logs for details.';
-
-            return back()->with($exitCode === 0 ? 'success' : 'error', $msg);
-        } catch (\Exception $e) {
-            return back()->with('error', 'Restore failed: ' . $e->getMessage());
+        if (!file_exists($fullPath)) {
+            return back()->with('error', "File not found: {$filename}");
         }
+
+        RestoreJob::dispatch($fullPath, $filename)
+            ->onConnection($this->queueConnection())
+            ->onQueue($this->queueName());
+
+        $this->ensureWorkerRunning();
+
+        return back()->with('success', "Restore of {$filename} queued — running in the background.");
     }
 
     public function delete(Request $request)
@@ -114,6 +112,7 @@ class DbSyncController extends Controller
         }
 
         unlink($fullPath);
+        DbSyncBackups::where('file_path', basename($filename))->delete();
 
         return back()->with('success', "Deleted {$filename}.");
     }
@@ -230,62 +229,31 @@ class DbSyncController extends Controller
 
     public function sync(Request $request)
     {
-        $environment = $request->input('environment', 'production');
-        $target      = $request->input('target');
+        $target = $request->input('target');
 
         if ($target === 'production') {
-            return $this->applySyncToProduction();
-        }
+            SyncToProductionJob::dispatch()
+                ->onConnection($this->queueConnection())
+                ->onQueue($this->queueName());
 
-        try {
-            // Replace any existing rollback snapshot for this direction with a fresh one
-            $this->deleteOldRollbackBackups('pre-sync-from-production');
-
-            $exitCode = Artisan::call('db:sync', ['--from' => $environment, '--force' => true]);
-
-            if ($exitCode === 0) {
-                // Keep pre-sync-from-production-*.zip for rollback — do NOT delete it
-                return redirect()->route('db-sync.index')
-                    ->with('success', "Synced from {$environment}. A rollback snapshot was saved.");
-            }
-
-            return redirect()->route('db-sync.index')->with('error', 'Sync failed. Check logs for details.');
-        } catch (\Exception $e) {
-            return redirect()->route('db-sync.index')
-                ->with('error', 'Sync failed: ' . $e->getMessage());
-        }
-    }
-
-    private function applySyncToProduction(): \Illuminate\Http\RedirectResponse
-    {
-        set_time_limit(600);
-
-        try {
-            $backupManager = new \BanditConsult\DbSync\Services\BackupManager();
-            $backupManager->setLogger(fn ($msg) => \Illuminate\Support\Facades\Log::info('[db-sync] ' . $msg));
-
-            // Replace any existing rollback snapshot for this direction with a fresh one
-            $this->deleteOldRollbackBackups('pre-push-to-production');
-
-            // Snapshot production BEFORE we overwrite it — this is the rollback point
-            $backupManager->backup('production', 'pre-push-to-production');
-
-            // Dump local and push it to production
-            $localDump = $backupManager->backup('local', 'local');
-            $backupManager->restoreToProduction($localDump);
+            $this->ensureWorkerRunning();
 
             return redirect()->route('db-sync.index')
-                ->with('success', 'Local database pushed to production. A production rollback snapshot was saved.');
-        } catch (\Exception $e) {
-            return redirect()->route('db-sync.index')
-                ->with('error', 'Push to production failed: ' . $e->getMessage());
+                ->with('success', 'Push to production queued — running in the background.');
         }
+
+        SyncFromProductionJob::dispatch()
+            ->onConnection($this->queueConnection())
+            ->onQueue($this->queueName());
+
+        $this->ensureWorkerRunning();
+
+        return redirect()->route('db-sync.index')
+            ->with('success', 'Sync from production queued — running in the background.');
     }
 
     public function rollback(Request $request): \Illuminate\Http\RedirectResponse
     {
-        set_time_limit(600);
-
         $filename   = basename($request->input('filename', ''));
         $backupPath = config('db-sync.backup_path', storage_path('db-backups'));
         $fullPath   = $backupPath . '/' . $filename;
@@ -294,28 +262,288 @@ class DbSyncController extends Controller
             return redirect()->route('db-sync.index')->with('error', 'Rollback file not found.');
         }
 
-        try {
-            $backupManager = new \BanditConsult\DbSync\Services\BackupManager();
-            $backupManager->setLogger(fn ($msg) => \Illuminate\Support\Facades\Log::info('[db-sync] ' . $msg));
+        RollbackJob::dispatch($fullPath, $filename)
+            ->onConnection($this->queueConnection())
+            ->onQueue($this->queueName());
 
-            if (str_starts_with($filename, 'pre-push-to-production-')) {
-                // Restore production to what it was before the push
-                $backupManager->restoreToProduction($fullPath);
-                $target = 'production';
-            } else {
-                // Restore local to what it was before the sync from production
-                $backupManager->restore($fullPath);
-                $target = 'local';
+        $this->ensureWorkerRunning();
+
+        return redirect()->route('db-sync.index')
+            ->with('success', 'Rollback queued — running in the background.');
+    }
+
+    // -------------------------------------------------------------------------
+    // Queue worker management
+    // -------------------------------------------------------------------------
+
+    public function queueStatus(): \Illuminate\Http\JsonResponse
+    {
+        try {
+            return $this->resolveQueueStatus();
+        } catch (\Throwable $e) {
+            return response()->json([
+                'running'     => $this->workerRunning(),
+                'pending'     => 0,
+                'processing'  => 0,
+                'pendingJobs' => [],
+                'failed'      => [],
+                'activity'    => [],
+                'error'       => $e->getMessage(),
+            ]);
+        }
+    }
+
+    private function resolveQueueStatus(): \Illuminate\Http\JsonResponse
+    {
+        $running = $this->workerRunning();
+        $queue   = $this->queueName();
+
+        $jobRows = DB::table('jobs')
+            ->where('queue', $queue)
+            ->orderBy('created_at')
+            ->get(['id', 'payload', 'reserved_at', 'created_at']);
+
+        $pending    = $jobRows->count();
+        $processing = $jobRows->whereNotNull('reserved_at')->count();
+
+        $pendingJobs = $jobRows->map(function ($job) {
+            $payload = json_decode($job->payload, true);
+            return [
+                'id'         => $job->id,
+                'job'        => class_basename($payload['displayName'] ?? 'Unknown'),
+                'status'     => $job->reserved_at ? 'processing' : 'waiting',
+                'created_at' => $job->created_at,
+            ];
+        })->values();
+
+        $failedColumns = DB::getSchemaBuilder()->getColumnListing('failed_jobs');
+        $idCol  = in_array('uuid', $failedColumns) ? 'uuid' : 'id';
+
+        $failed = DB::table('failed_jobs')
+            ->where('queue', $queue)
+            ->orderByDesc('failed_at')
+            ->limit(5)
+            ->get([$idCol, 'payload', 'exception', 'failed_at'])
+            ->map(function ($job) use ($idCol) {
+                $payload = json_decode($job->payload, true);
+                return [
+                    'uuid'      => $job->$idCol,
+                    'job'       => class_basename($payload['displayName'] ?? 'Unknown'),
+                    'error'     => str($job->exception)->before("\n")->toString(),
+                    'failed_at' => $job->failed_at,
+                ];
+            });
+
+        return response()->json([
+            'running'     => $running,
+            'pending'     => $pending,
+            'processing'  => $processing,
+            'pendingJobs' => $pendingJobs,
+            'failed'      => $failed,
+            'activity'    => $this->recentWorkerActivity(),
+        ]);
+    }
+
+
+    private function recentWorkerActivity(): array
+    {
+        $logFile = storage_path('logs/db-sync-worker.log');
+
+        if (!file_exists($logFile) || filesize($logFile) === 0) {
+            return [];
+        }
+
+        // Read last 100 lines efficiently
+        $lines = array_reverse(array_slice(file($logFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES), -100));
+
+        $activity = [];
+        $jobNames = [
+            'BackupJob'              => 'Backup',
+            'RestoreJob'             => 'Restore',
+            'SyncFromProductionJob'  => 'Sync from Production',
+            'SyncToProductionJob'    => 'Push to Production',
+            'RollbackJob'            => 'Rollback',
+        ];
+
+        foreach ($lines as $line) {
+            // Laravel queue worker output format:
+            // "  2026-06-22 00:04:25 BanditConsult\DbSync\Jobs\BackupJob ... RUNNING"
+            // "  2026-06-22 00:04:25 BanditConsult\DbSync\Jobs\BackupJob ... 499ms DONE"
+            if (!preg_match('/(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+\S+\\\\(\w+)\s+.*?\s+(RUNNING|DONE|FAIL(?:ED)?)/i', $line, $m)) {
+                continue;
             }
 
-            // Delete the rollback file after using it
-            @unlink($fullPath);
+            $activity[] = [
+                'time'   => $m[1],
+                'job'    => $jobNames[$m[2]] ?? $m[2],
+                'status' => strtolower($m[3]) === 'running' ? 'running'
+                          : (str_starts_with(strtolower($m[3]), 'fail') ? 'failed' : 'done'),
+            ];
 
-            return redirect()->route('db-sync.index')
-                ->with('success', "Rollback applied to {$target} successfully.");
-        } catch (\Exception $e) {
-            return redirect()->route('db-sync.index')
-                ->with('error', 'Rollback failed: ' . $e->getMessage());
+            if (count($activity) >= 8) {
+                break;
+            }
+        }
+
+        return $activity;
+    }
+
+    public function queueStart(): \Illuminate\Http\JsonResponse
+    {
+        if ($this->workerRunning()) {
+            return response()->json(['message' => 'Worker is already running.']);
+        }
+
+        $this->spawnWorker(persistent: true);
+
+        return response()->json(['message' => 'Worker started.']);
+    }
+
+    public function queueStop(): \Illuminate\Http\JsonResponse
+    {
+        $pidFile = $this->workerPidFile();
+
+        if (!file_exists($pidFile)) {
+            return response()->json(['message' => 'No worker running.']);
+        }
+
+        $pid = (int) file_get_contents($pidFile);
+
+        if ($pid && function_exists('posix_kill')) {
+            posix_kill($pid, SIGTERM);
+        } else {
+            exec("kill {$pid} 2>/dev/null");
+        }
+
+        @unlink($pidFile);
+        @unlink($pidFile . '.persistent');
+
+        return response()->json(['message' => 'Worker stopped.']);
+    }
+
+    public function queueClearLog(): \Illuminate\Http\JsonResponse
+    {
+        $logFile = storage_path('logs/db-sync-worker.log');
+        if (file_exists($logFile)) {
+            file_put_contents($logFile, '');
+        }
+        return response()->json(['message' => 'Log cleared.']);
+    }
+
+    // -------------------------------------------------------------------------
+    // Private: worker helpers
+    // -------------------------------------------------------------------------
+
+    private function queueConnection(): string
+    {
+        return config('db-sync.queue.connection', 'database');
+    }
+
+    private function queueName(): string
+    {
+        return config('db-sync.queue.name', 'db-sync');
+    }
+
+    private function workerPidFile(): string
+    {
+        return config('db-sync.backup_path', storage_path('db-backups')) . '/.worker.pid';
+    }
+
+    private function workerRunning(): bool
+    {
+        $queue = $this->queueName();
+
+        // Primary: check by PID file
+        $pidFile = $this->workerPidFile();
+        if (file_exists($pidFile)) {
+            $pid = (int) file_get_contents($pidFile);
+            if ($pid > 0) {
+                if (function_exists('posix_kill')) {
+                    $alive = posix_kill($pid, 0);
+                } else {
+                    exec("ps -p {$pid}", $out, $code);
+                    $alive = $code === 0;
+                }
+                if ($alive) {
+                    return true;
+                }
+                @unlink($pidFile);
+            }
+        }
+
+        // Fallback: scan for any matching process (handles pgrep miss at spawn time)
+        exec("pgrep -f " . escapeshellarg("queue:work.*{$queue}"), $pids);
+        if (!empty($pids)) {
+            file_put_contents($pidFile, (int) trim($pids[0]));
+            return true;
+        }
+
+        return false;
+    }
+
+    private function ensureWorkerRunning(): void
+    {
+        if (!$this->workerRunning()) {
+            $this->spawnWorker(persistent: false);
+        }
+    }
+
+    private function phpBinary(): string
+    {
+        $bin = PHP_BINARY;
+
+        // In PHP-FPM context PHP_BINARY points to the FPM binary (e.g. php83-fpm).
+        // Strip the -fpm suffix to get the CLI binary (e.g. php83).
+        if (str_ends_with($bin, '-fpm')) {
+            $cli = substr($bin, 0, -4);
+            if (is_executable($cli)) {
+                return $cli;
+            }
+        }
+
+        // Fallback: resolve 'php' from PATH (works when on system PATH)
+        exec('which php 2>/dev/null', $out, $code);
+        if ($code === 0 && !empty($out[0]) && is_executable(trim($out[0]))) {
+            return trim($out[0]);
+        }
+
+        return 'php';
+    }
+
+    private function spawnWorker(bool $persistent = false): void
+    {
+        $php        = $this->phpBinary();
+        $artisan    = base_path('artisan');
+        $connection = $this->queueConnection();
+        $queue      = $this->queueName();
+        $logFile    = storage_path('logs/db-sync-worker.log');
+        $pidFile    = $this->workerPidFile();
+
+        $stopFlag = $persistent ? '' : '--stop-when-empty ';
+
+        $cmd = sprintf(
+            'nohup %s %s queue:work %s --queue=%s %s--timeout=600 --tries=1 --sleep=2 >> %s 2>&1 &',
+            escapeshellarg($php),
+            escapeshellarg($artisan),
+            escapeshellarg($connection),
+            escapeshellarg($queue),
+            $stopFlag,
+            escapeshellarg($logFile)
+        );
+
+        exec($cmd);
+
+        // Give the OS a moment to fork the process, then find it by pattern
+        usleep(500_000);
+
+        exec("pgrep -f " . escapeshellarg("queue:work.*{$queue}"), $pids);
+        $pid = isset($pids[0]) ? (int) trim($pids[0]) : 0;
+
+        if ($pid > 0) {
+            file_put_contents($pidFile, $pid);
+            if ($persistent) {
+                file_put_contents($pidFile . '.persistent', '1');
+            }
         }
     }
 
@@ -504,11 +732,13 @@ class DbSyncController extends Controller
     {
         $backupPath = config('db-sync.backup_path', storage_path('db-backups'));
         foreach (glob($backupPath . '/' . $prefix . '-*.zip') ?: [] as $file) {
+            DbSyncBackups::where('file_path', basename($file))->delete();
             @unlink($file);
         }
         // backward compat: also clear old local-pre-sync-*.zip naming
         if ($prefix === 'pre-sync-from-production') {
             foreach (glob($backupPath . '/local-pre-sync-*.zip') ?: [] as $file) {
+                DbSyncBackups::where('file_path', basename($file))->delete();
                 @unlink($file);
             }
         }

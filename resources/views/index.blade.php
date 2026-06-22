@@ -3,7 +3,232 @@
 @section('title', 'DB Sync Manager')
 
 @section('content')
-<div x-data="{ confirm: null, confirmType: null, confirmDelete: null, confirmRollback: null, rollbackDirection: null }">
+<div x-data="dbSyncQueue()" x-init="init()">
+
+{{-- Queue status bar --}}
+<div class="mb-6 bg-gray-900 border border-gray-800 rounded-xl text-sm overflow-hidden">
+
+    {{-- Top row: status + controls --}}
+    <div class="px-5 py-3.5 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-5">
+            {{-- Worker dot + label --}}
+            <div class="flex items-center gap-2">
+                <span
+                    :class="running ? 'bg-emerald-400 shadow-[0_0_6px_1px_rgba(52,211,153,0.6)] animate-pulse' : 'bg-gray-600'"
+                    class="inline-block w-2.5 h-2.5 rounded-full transition-all duration-500">
+                </span>
+                <span class="text-gray-300 font-medium" x-text="running ? 'Worker running' : 'Worker stopped'"></span>
+            </div>
+
+            {{-- Pending count (clickable to expand job list) --}}
+            <button x-show="pending > 0" @click="showJobs = !showJobs"
+                class="flex items-center gap-1.5 text-indigo-300 hover:text-indigo-200 transition">
+                <svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/>
+                </svg>
+                <span x-text="pending + (pending === 1 ? ' job queued' : ' jobs queued')"></span>
+                <svg :class="showJobs ? 'rotate-180' : ''" class="w-3 h-3 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+                </svg>
+            </button>
+            <span x-show="pending === 0 && !running && activity.length === 0" class="text-gray-600">No jobs queued</span>
+            <span x-show="pending === 0 && running" class="text-gray-600 text-xs">Waiting for jobs…</span>
+
+            {{-- Failed warning --}}
+            <div x-show="failed.length > 0" class="relative" x-data="{ errOpen: false }">
+                <button @click="errOpen = !errOpen"
+                    class="flex items-center gap-1.5 text-red-400 hover:text-red-300 transition">
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <span x-text="failed.length + ' failed — click to view'"></span>
+                </button>
+                <div x-show="errOpen" @click.outside="errOpen = false" x-cloak
+                    class="absolute left-0 top-7 z-50 w-96 bg-gray-900 border border-red-900 rounded-xl shadow-2xl p-4 space-y-3">
+                    <h4 class="text-xs font-semibold text-red-400 uppercase tracking-wide">Recent failures</h4>
+                    <template x-for="f in failed" :key="f.uuid">
+                        <div class="text-xs border-t border-gray-800 pt-2 first:border-0 first:pt-0">
+                            <div class="font-semibold text-gray-200" x-text="f.job"></div>
+                            <div class="text-red-300 mt-0.5 font-mono" x-text="f.error"></div>
+                            <div class="text-gray-600 mt-0.5" x-text="f.failed_at"></div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+            <button x-show="!running" @click="start()" :disabled="starting"
+                class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 rounded text-xs font-medium transition"
+                x-text="starting ? 'Starting…' : 'Start Worker'">
+            </button>
+            <button x-show="running" @click="stop()"
+                class="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 rounded text-xs font-medium transition">
+                Stop Worker
+            </button>
+        </div>
+    </div>
+
+    {{-- Pending jobs list --}}
+    <div x-show="showJobs && pendingJobs.length > 0"
+        class="border-t border-gray-800 px-5 py-3 space-y-1.5">
+        <p class="text-xs text-gray-500 uppercase tracking-wide font-semibold mb-2">Queued jobs</p>
+        <template x-for="j in pendingJobs" :key="j.id">
+            <div class="flex items-center gap-3 text-xs">
+                <span :class="j.status === 'processing'
+                        ? 'bg-indigo-900/60 text-indigo-300 border-indigo-700'
+                        : 'bg-gray-800 text-gray-400 border-gray-700'"
+                    class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono">
+                    <span x-show="j.status === 'processing'" class="inline-block w-1.5 h-1.5 bg-indigo-400 rounded-full animate-pulse"></span>
+                    <span x-show="j.status === 'waiting'" class="inline-block w-1.5 h-1.5 bg-gray-500 rounded-full"></span>
+                    <span x-text="j.job"></span>
+                </span>
+                <span class="text-gray-600" x-text="j.status === 'processing' ? 'Processing…' : 'Waiting'"></span>
+                <span class="text-gray-700 ml-auto" x-text="j.created_at"></span>
+            </div>
+        </template>
+    </div>
+
+    {{-- Activity log row --}}
+    <div x-show="activity.length > 0"
+        class="border-t border-gray-800 px-5 py-2.5 flex items-center gap-3 overflow-x-auto">
+        <div class="flex items-center gap-3 shrink-0">
+            <span class="text-gray-600 text-xs">Recent:</span>
+            <span class="hidden sm:flex items-center gap-2 text-gray-700 text-xs">
+                <span class="flex items-center gap-1"><span class="text-emerald-400">✓</span> done</span>
+                <span class="flex items-center gap-1"><span class="inline-block w-1.5 h-1.5 bg-indigo-400 rounded-full"></span> running</span>
+                <span class="flex items-center gap-1"><span class="text-red-400">✗</span> failed</span>
+            </span>
+            <button @click="clearLog()" class="text-gray-700 hover:text-gray-400 transition text-xs underline underline-offset-2">
+                Clear
+            </button>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+            <template x-for="(a, i) in activity" :key="i">
+                <span :class="{
+                        'bg-emerald-900/50 text-emerald-300 border-emerald-800': a.status === 'done',
+                        'bg-indigo-900/50 text-indigo-300 border-indigo-800':   a.status === 'running',
+                        'bg-red-900/50 text-red-300 border-red-800':             a.status === 'failed',
+                    }"
+                    class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-xs font-mono shrink-0">
+                    <span x-show="a.status === 'done'">✓</span>
+                    <span x-show="a.status === 'running'" class="inline-block w-1.5 h-1.5 bg-indigo-400 rounded-full animate-pulse"></span>
+                    <span x-show="a.status === 'failed'">✗</span>
+                    <span x-text="a.job"></span>
+                    <span class="opacity-50" x-text="a.time.slice(11, 19)"></span>
+                </span>
+            </template>
+        </div>
+    </div>
+</div>
+
+<script>
+function dbSyncQueue() {
+    return {
+        // queue state
+        running:     false,
+        pending:     0,
+        processing:  0,
+        pendingJobs: [],
+        failed:      [],
+        activity:    [],
+        starting:    false,
+        showJobs:    false,
+        _timer:      null,
+        // modal state (merged from inner x-data)
+        confirm:          null,
+        confirmType:      null,
+        confirmDelete:    null,
+        confirmRollback:  null,
+        rollbackDirection: null,
+
+        init() {
+            this.poll().then(() => {
+                // If jobs are already pending when the page loads (e.g. after a sync form submit),
+                // start watching immediately so the page reloads when they finish.
+                if (this.pending > 0) this._pollUntilDone();
+            });
+            this._timer = setInterval(() => this.poll(), 3000);
+        },
+
+        async poll() {
+            try {
+                const r = await fetch('{{ route('db-sync.queue.status') }}');
+                const d = await r.json();
+                this.running     = d.running;
+                this.pending     = d.pending;
+                this.processing  = d.processing;
+                this.pendingJobs = d.pendingJobs ?? [];
+                this.failed      = d.failed;
+                this.activity    = d.activity;
+                if (this.running) this.starting = false;
+                if (this.pending === 0) this.showJobs = false;
+            } catch (_) {}
+        },
+
+        async start() {
+            this.starting = true;
+            await fetch('{{ route('db-sync.queue.start') }}', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Content-Type': 'application/json' },
+            });
+            // Poll quickly so the UI reacts fast
+            setTimeout(() => this.poll(), 500);
+            setTimeout(() => this.poll(), 1200);
+            setTimeout(() => this.poll(), 2500);
+            // Safety: clear starting state after 7 s regardless
+            setTimeout(() => { this.starting = false; }, 7000);
+        },
+
+        async stop() {
+            await fetch('{{ route('db-sync.queue.stop') }}', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Content-Type': 'application/json' },
+            });
+            setTimeout(() => this.poll(), 800);
+        },
+
+        async clearLog() {
+            await fetch('{{ route('db-sync.queue.clear-log') }}', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Content-Type': 'application/json' },
+            });
+            this.activity = [];
+        },
+
+        async dispatch(env) {
+            const form = new FormData();
+            form.append('environment', env);
+            form.append('_token', '{{ csrf_token() }}');
+            await fetch('{{ route('db-sync.backup') }}', { method: 'POST', body: form });
+
+            // Optimistic: show it in the pending list immediately
+            this.pendingJobs = [...this.pendingJobs, { id: Date.now(), job: 'BackupJob (' + env + ')', status: 'waiting', created_at: new Date().toLocaleTimeString() }];
+            this.pending = this.pendingJobs.length;
+            this.showJobs = true;
+
+            // Rapid-poll, then reload when done so the new file appears
+            this._pollUntilDone();
+        },
+
+        _pollUntilDone() {
+            const started = Date.now();
+            const check = async () => {
+                const before = this.pending;
+                await this.poll();
+                // Done when: jobs cleared AND we've been watching at least 1 s
+                if (this.pending === 0 && Date.now() - started > 1000) {
+                    setTimeout(() => window.location.reload(), 1000);
+                    return;
+                }
+                setTimeout(check, 600);
+            };
+            setTimeout(check, 400);
+        },
+    };
+}
+</script>
 
     {{-- Header --}}
     <div class="flex items-center justify-between mb-8">
@@ -15,22 +240,14 @@
             </p>
         </div>
         <div class="flex gap-3">
-            <form method="POST" action="{{ route('db-sync.backup') }}">
-                @csrf
-                <input type="hidden" name="environment" value="local">
-                <button type="submit"
-                    class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium transition">
-                    Backup Local
-                </button>
-            </form>
-            <form method="POST" action="{{ route('db-sync.backup') }}">
-                @csrf
-                <input type="hidden" name="environment" value="production">
-                <button type="submit"
-                    class="px-4 py-2 bg-violet-600 hover:bg-violet-500 rounded-lg text-sm font-medium transition">
-                    Backup Production
-                </button>
-            </form>
+            <button @click="dispatch('local')"
+                class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium transition">
+                Backup Local
+            </button>
+            <button @click="dispatch('production')"
+                class="px-4 py-2 bg-violet-600 hover:bg-violet-500 rounded-lg text-sm font-medium transition">
+                Backup Production
+            </button>
             <a href="{{ route('db-sync.sync.preview') }}"
                class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-sm font-medium transition inline-block">
                 Sync from Production
