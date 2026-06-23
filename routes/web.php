@@ -13,7 +13,9 @@ Route::group([
     Route::get('/queue/status', [DbSyncController::class, 'queueStatus'])->name('queue.status');
     Route::post('/queue/start', [DbSyncController::class, 'queueStart'])->name('queue.start');
     Route::post('/queue/stop', [DbSyncController::class, 'queueStop'])->name('queue.stop');
-    Route::post('/queue/clear-log', [DbSyncController::class, 'queueClearLog'])->name('queue.clear-log');
+    Route::post('/queue/clear-log',    [DbSyncController::class, 'queueClearLog'])->name('queue.clear-log');
+    Route::post('/queue/clear',        [DbSyncController::class, 'queueClear'])->name('queue.clear');
+    Route::delete('/queue/job/{id}',   [DbSyncController::class, 'queueCancelJob'])->name('queue.cancel-job');
     Route::post('/backup', [DbSyncController::class, 'backup'])->name('backup');
     Route::post('/restore', [DbSyncController::class, 'restore'])->name('restore');
     Route::get('/sync/preview', [DbSyncController::class, 'previewSync'])->name('sync.preview');

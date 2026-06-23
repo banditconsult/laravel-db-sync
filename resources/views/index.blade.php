@@ -58,6 +58,9 @@
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
+            <flux:button x-show="pending > 0" @click="clearQueue()" size="sm" variant="ghost" class="text-red-400 hover:text-red-300">
+                Clear Queue
+            </flux:button>
             <flux:button x-show="!running" @click="start()" x-bind:disabled="starting" size="sm" variant="filled">
                 <span x-text="starting ? 'Starting…' : 'Start Worker'">Start Worker</span>
             </flux:button>
@@ -83,6 +86,10 @@
                 </span>
                 <span class="text-zinc-600" x-text="j.status === 'processing' ? 'Processing…' : 'Waiting'"></span>
                 <span class="text-zinc-700 ml-auto" x-text="j.created_at"></span>
+                <button x-show="j.status === 'waiting'"
+                    @click="cancelJob(j.id)"
+                    class="text-zinc-600 hover:text-red-400 transition-colors leading-none"
+                    title="Cancel job">&times;</button>
             </div>
         </template>
     </div>
@@ -186,6 +193,27 @@ function dbSyncQueue() {
                 headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Content-Type': 'application/json' },
             });
             this.activity = [];
+        },
+
+        async clearQueue() {
+            await fetch('{{ route('db-sync.queue.clear') }}', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Content-Type': 'application/json' },
+            });
+            this.pending = 0;
+            this.pendingJobs = [];
+            this.showJobs = false;
+            await this.poll();
+        },
+
+        async cancelJob(id) {
+            await fetch(`{{ url(config('db-sync.ui.route_prefix', 'db-sync') . '/queue/job') }}/${id}`, {
+                method: 'DELETE',
+                headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Content-Type': 'application/json' },
+            });
+            this.pendingJobs = this.pendingJobs.filter(j => j.id !== id);
+            this.pending = this.pendingJobs.length;
+            if (this.pending === 0) this.showJobs = false;
         },
 
         async dispatch(env) {

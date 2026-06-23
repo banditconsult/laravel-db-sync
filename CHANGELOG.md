@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.5.0] — 2026-06-23
+
+### Added
+- **Clear Queue** — A "Clear Queue" button appears in the status bar when there are pending jobs. Clicking it calls `POST /db-sync/queue/clear` which deletes all waiting (unprocessed) jobs from the `db-sync` queue immediately. Implemented in `DbSyncController::queueClear()`
+- **Cancel individual queued job** — Each waiting job in the expanded pending jobs list now has a **×** button. Clicking it calls `DELETE /db-sync/queue/job/{id}` which removes that specific job from the queue without affecting jobs already being processed. Implemented in `DbSyncController::queueCancelJob(int $id)`. Jobs in `processing` state do not show the × button
+
+---
+
 ## [1.4.0] — 2026-06-22
 
 ### Added

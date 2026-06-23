@@ -251,6 +251,7 @@ The package manages a queue worker (`php artisan queue:work`) for the `db-sync` 
 |---|---|
 | **Start Worker** | Spawns a **persistent** worker that stays running until you click Stop. Green dot stays green. |
 | **Stop Worker** | Sends `SIGTERM` — worker exits cleanly after finishing any in-progress job. |
+| **Clear Queue** | Appears when there are pending jobs. Deletes all waiting (unprocessed) jobs from the queue immediately. |
 
 The worker is also **auto-started** when you click Backup, Restore, or Sync without a worker running. In that case it starts with `--stop-when-empty` and exits automatically once the queue is empty. The page reloads automatically when the job finishes so new files appear in the list.
 
@@ -259,13 +260,24 @@ The worker is also **auto-started** when you click Backup, Restore, or Sync with
 The status bar at the top of `/db-sync` polls every 3 seconds and shows:
 
 - **Green dot** = worker running (persistent), **grey dot** = worker stopped
-- **Spinning indicator + count** = jobs waiting to be processed (click to expand the list)
+- **Spinning indicator + count** = jobs waiting to be processed — click to expand the list
+- **Expanded job list** — each waiting job shows its name, status (waiting / processing), and queued time. Waiting jobs have a **×** button to cancel them individually without affecting jobs already being processed
 - **Recent activity row** — last 8 job events from the worker log:
   - `✓` green = job completed successfully
   - `●` purple (pulsing) = job was running at that moment
   - `✗` red = job failed
   - **Clear** link — truncates the worker log and removes all activity pills instantly
-- **Red badge** = failed jobs — click to expand error details
+- **Red badge** = failed jobs — click to expand error details with the job name, error message, and timestamp
+
+### Cancelling queued jobs
+
+Individual jobs can be cancelled while they are still **waiting** (not yet picked up by the worker):
+
+- Click the **N jobs queued** badge to expand the pending jobs list
+- Click the **×** on any waiting job to remove it from the queue
+- Jobs already **processing** cannot be cancelled this way — use **Stop Worker** instead
+
+**Clear Queue** (visible in the top-right of the status bar when jobs are pending) removes all waiting jobs at once.
 
 ### Worker logs
 

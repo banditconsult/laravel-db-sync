@@ -114,7 +114,27 @@ class DbSyncController extends Controller
         unlink($fullPath);
         DbSyncBackups::where('file_path', basename($filename))->delete();
 
+        $this->cleanupOrphanedTempDirs($backupPath);
+
         return back()->with('success', "Deleted {$filename}.");
+    }
+
+    private function cleanupOrphanedTempDirs(string $backupPath): void
+    {
+        $prefixes = ['temp-', 'preview-', 'restore-'];
+
+        foreach (scandir($backupPath) as $entry) {
+            if ($entry === '.' || $entry === '..') continue;
+            $path = $backupPath . '/' . $entry;
+            if (!is_dir($path)) continue;
+
+            foreach ($prefixes as $prefix) {
+                if (str_starts_with($entry, $prefix)) {
+                    $this->deleteDirectory($path);
+                    break;
+                }
+            }
+        }
     }
 
     public function previewSync()
@@ -428,6 +448,18 @@ class DbSyncController extends Controller
             file_put_contents($logFile, '');
         }
         return response()->json(['message' => 'Log cleared.']);
+    }
+
+    public function queueClear(): \Illuminate\Http\JsonResponse
+    {
+        DB::table('jobs')->where('queue', $this->queueName())->whereNull('reserved_at')->delete();
+        return response()->json(['message' => 'Queue cleared.']);
+    }
+
+    public function queueCancelJob(int $id): \Illuminate\Http\JsonResponse
+    {
+        DB::table('jobs')->where('id', $id)->where('queue', $this->queueName())->whereNull('reserved_at')->delete();
+        return response()->json(['message' => 'Job cancelled.']);
     }
 
     // -------------------------------------------------------------------------
