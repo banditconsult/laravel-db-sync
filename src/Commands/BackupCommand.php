@@ -42,6 +42,7 @@ class BackupCommand extends Command
             return 0;
         } catch (\Exception $e) {
             $this->error('Backup failed: ' . $e->getMessage());
+            \Illuminate\Support\Facades\Log::error('[db-sync] Backup failed: ' . $e->getMessage());
             return 1;
         }
     }

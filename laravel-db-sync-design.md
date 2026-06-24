@@ -4,18 +4,29 @@
 
 A Laravel package for bidirectional database synchronization between environments (production ↔ development/staging). The package provides both CLI commands and a web UI for syncing data, managing backups, and resolving conflicts.
 
-## Key Features
+## Implementation Status
 
-- ✅ Bidirectional sync with configurable conflict resolution
-- ✅ Automatic backup before sync operations
-- ✅ Data sanitization for sensitive information
-- ✅ Web UI for one-click sync operations
-- ✅ CLI commands for automation
-- ✅ Real-time and scheduled sync options
-- ✅ Soft delete support
-- ✅ Change tracking with `updated_at` timestamps
-- ✅ Table whitelist/blacklist configuration
-- ✅ Progress tracking and detailed logging
+### Shipped
+- ✅ Web UI — backup, restore, delete, sync from/to production with diff preview
+- ✅ CLI commands — `db:sync`, `db:backup`, `db:restore`, `db:backup:cleanup`
+- ✅ SSH tunnel support with stale-tunnel auto-cleanup
+- ✅ Merge-mode sync (INSERT … ON DUPLICATE KEY UPDATE, never deletes)
+- ✅ Automatic pre-sync backup + auto-cleanup on success
+- ✅ Direction-aware backup naming (`pre-sync-from-production`, `pre-sync-to-production`)
+- ✅ Field-level diff preview before applying any sync
+- ✅ Conflict resolution strategies
+- ✅ User ID remapping by email for foreign keys
+- ✅ Configurable `mysqldump` binary path
+- ✅ Laravel 10 / 11 / 12 support
+
+### Planned / Not Yet Implemented
+- ⬜ Data sanitization for sensitive columns
+- ⬜ Real-time / scheduled sync
+- ⬜ Queue/job-based async sync
+- ⬜ Events & listeners (SyncStarted, SyncCompleted, SyncFailed)
+- ⬜ Parallel table sync
+- ⬜ Hard-delete tracking
+- ⬜ PostgreSQL / SQLite support
 
 ---
 
@@ -346,70 +357,41 @@ db-sync/
 
 ---
 
-## Web UI Features
+## Web UI Features (Implemented)
 
-### Dashboard Page (`/db-sync`)
+### Main Page (`GET /db-sync`)
 
-**Features:**
-- Last sync status & timestamp display
-- Quick sync button with dropdown for conflict strategy selection
-- Current connections display (source → target)
-- Table selection interface with search/filter
-- Sanitization toggle checkbox
-- Dry-run option toggle
-- Recent sync history summary
+- Lists all `*.zip` backup files from `storage/db-backups/`
+- Colour-coded environment badges: Production (violet), Local (indigo), Pre-sync ↓ prod (teal), Pre-sync ↑ prod (orange)
+- **Restore** action — confirm modal → `POST /db-sync/restore`
+- **Delete** action — confirm modal → `DELETE /db-sync/backup`
+- Header buttons: Backup Local, Backup Production, Sync from Production, Sync to Production
 
-### Sync Page (`/db-sync/sync`)
+### Sync Preview Pages
 
-**Features:**
-- Real-time progress bar
-- Live stats display:
-  - Records processed
-  - Conflicts detected and resolved
-  - Tables synced
-  - Time elapsed
-- Pause/cancel sync option
-- Conflict resolution preview/log
-- Download sync report
+**`GET /db-sync/sync/preview`** (Sync from Production):
+- Imports latest `production-*.zip` into a temp database
+- Computes table-level diff vs local: rows to insert, rows to update
+- Expandable per-table rows: new records table + field-level change diff
+- "Apply Sync" button → `POST /db-sync/sync?environment=production`
 
-### Backups Page (`/db-sync/backups`)
+**`GET /db-sync/sync/preview-to-production`** (Sync to Production):
+- Imports latest `production-*.zip` into a temp database
+- Computes table-level diff local vs production snapshot
+- Same expandable diff UI, direction-aware labels
+- "Push to Production" button → `POST /db-sync/sync?environment=local&target=production`
 
-**Features:**
-- List all backups with:
-  - Timestamp
-  - File size
-  - Tables included
-  - Type (manual/auto)
-- One-click restore button
-- Download backup file
-- Delete backup option
-- Auto-cleanup configuration
+### Routes
 
-### Logs Page (`/db-sync/logs`)
-
-**Features:**
-- Sync history table with:
-  - Date/time
-  - Type (sync/backup/restore)
-  - Status (completed/failed)
-  - Connections involved
-  - Statistics
-- Filter by status, date, connection
-- Detailed view modal for each sync
-- Export logs option
-
-### Settings Page (`/db-sync/settings`)
-
-**Features:**
-- Default conflict strategy selector
-- Schedule configuration:
-  - Enable/disable periodic sync
-  - Frequency selection (hourly/daily/weekly)
-  - Time picker for daily/weekly
-- Excluded tables management (add/remove)
-- Sanitization rules editor
-- Backup retention settings
-- Performance tuning (chunk size, timeout)
+```
+GET    /db-sync                              index
+POST   /db-sync/backup                       backup
+DELETE /db-sync/backup                       delete
+POST   /db-sync/restore                      restore
+GET    /db-sync/sync/preview                 sync.preview
+GET    /db-sync/sync/preview-to-production   sync.preview-to-production
+POST   /db-sync/sync                         sync
+```
 
 ---
 
@@ -786,35 +768,39 @@ http://yourapp.test/db-sync
 
 ### Phase 1: Core Functionality (MVP)
 - [x] Package scaffolding
-- [ ] Basic sync engine (timestamp-based)
-- [ ] Conflict resolver with strategies
-- [ ] CLI commands (sync, backup, restore)
-- [ ] Configuration system
-- [ ] Database migrations
-- [ ] Basic tests
+- [x] Basic sync engine (timestamp-based merge)
+- [x] Conflict resolver with strategies
+- [x] CLI commands (`db:sync`, `db:backup`, `db:restore`, `db:backup:cleanup`)
+- [x] Configuration system (`config/db-sync.php`, `.env` vars)
+- [x] Database migrations (`db_sync_backups`, `db_sync_logs`, `db_sync_tracking`)
 
 ### Phase 2: Web UI
-- [ ] Service provider with routes
-- [ ] Controllers (Sync, Backup, Dashboard)
-- [ ] Blade views
-- [ ] API endpoints
-- [ ] AJAX integration
-- [ ] Progress tracking
+- [x] Service provider with routes (`/db-sync/*`)
+- [x] `DbSyncController` — single controller for all UI actions
+- [x] Blade views — `index.blade.php`, `sync-preview.blade.php`, `layouts/app.blade.php`
+- [x] Delete backup action with confirmation modal
+- [x] Sync from Production — offline diff preview + apply
+- [x] Sync to Production — offline diff preview + SSH push
+- [x] Direction-aware pre-sync backup naming + auto-cleanup
+- [x] Environment badges with colour coding per backup type
+- [x] `ui.layout` override for host app integration
+- [x] Stale SSH tunnel auto-cleanup
 
 ### Phase 3: Advanced Features
-- [ ] Queue/job support
+- [ ] Queue/job support for async sync
 - [ ] Scheduled sync
-- [ ] Events & listeners
-- [ ] Advanced sanitization
+- [ ] Events & listeners (SyncStarted, SyncCompleted, SyncFailed)
+- [ ] Advanced sanitization (column-level, table-level)
 - [ ] Parallel table sync
 - [ ] Real-time sync (model observers)
+- [ ] Hard-delete tracking
 
 ### Phase 4: Polish
-- [ ] Comprehensive documentation
-- [ ] Example implementations
-- [ ] Performance optimization
-- [ ] Security audit
+- [x] README with full installation + troubleshooting guide
+- [x] CHANGELOG
+- [ ] Automated tests (Unit + Feature)
 - [ ] CI/CD integration examples
+- [ ] Security audit
 
 ---
 

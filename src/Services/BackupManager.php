@@ -12,7 +12,7 @@ class BackupManager
     use UsesSSHTunnel;
 
     protected string $backupPath;
-    protected ?callable $logger = null;
+    protected $logger = null;
 
     public function __construct()
     {
@@ -107,9 +107,12 @@ class BackupManager
         // Use MYSQL_PWD env var to avoid password warning
         $envPrefix = sprintf('MYSQL_PWD=%s ', escapeshellarg($config['password'] ?? ''));
 
+        $binary = escapeshellarg(config('db-sync.mysqldump_path', 'mysqldump'));
+
         $command = sprintf(
-            '%smysqldump --host=%s --port=%d --user=%s --single-transaction --routines --triggers %s 2>/dev/null',
+            '%s%s --host=%s --port=%d --user=%s --single-transaction --routines --triggers %s 2>/dev/null',
             $envPrefix,
+            $binary,
             escapeshellarg($config['host']),
             $config['port'],
             escapeshellarg($config['username']),
@@ -213,9 +216,12 @@ class BackupManager
         $modifiedSqlFile = $sqlFile . '.modified';
         file_put_contents($modifiedSqlFile, $sql);
 
+        $mysqlBin = escapeshellarg(str_replace('mysqldump', 'mysql', config('db-sync.mysqldump_path', 'mysql')));
+
         $command = sprintf(
-            'MYSQL_PWD=%s mysql --host=%s --port=%s --user=%s %s < %s 2>&1',
+            'MYSQL_PWD=%s %s --host=%s --port=%s --user=%s %s < %s 2>&1',
             escapeshellarg($config['password'] ?? ''),
+            $mysqlBin,
             escapeshellarg($config['host']),
             escapeshellarg($config['port'] ?? 3306),
             escapeshellarg($config['username']),
@@ -232,6 +238,50 @@ class BackupManager
             if (!empty($errors)) {
                 throw new \Exception('Failed to import SQL: ' . implode("\n", $errors));
             }
+        }
+    }
+
+    /**
+     * Restore a backup file to the production database via SSH tunnel.
+     */
+    public function restoreToProduction(string $backupFile): void
+    {
+        $this->log('Starting restore to production from: ' . basename($backupFile));
+
+        $tempDir = $this->backupPath . '/restore-to-prod-' . time();
+        if (!is_dir($tempDir)) {
+            mkdir($tempDir, 0755, true);
+        }
+
+        try {
+            $zip = new ZipArchive;
+            if ($zip->open($backupFile) !== true) {
+                throw new \Exception('Could not open backup archive.');
+            }
+            $zip->extractTo($tempDir);
+            $zip->close();
+
+            $sqlFile = $this->findSqlFile($tempDir);
+            if (!$sqlFile) {
+                throw new \Exception('No SQL dump file found in backup.');
+            }
+
+            $this->log('Found SQL file: ' . basename($sqlFile));
+
+            $tunnelPort = null;
+            if ($this->sshEnabled()) {
+                $this->log('Establishing SSH tunnel to production...');
+                $tunnelPort = $this->createSSHTunnel();
+                $this->log('SSH tunnel established on port ' . $tunnelPort);
+            }
+
+            $prodConfig = $this->getProductionDbConfig($tunnelPort);
+            $this->importDatabase($prodConfig, $sqlFile);
+
+            $this->log('Production database restored successfully!');
+        } finally {
+            $this->closeSSHTunnel();
+            $this->deleteDirectory($tempDir);
         }
     }
 

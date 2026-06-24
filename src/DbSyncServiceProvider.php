@@ -43,6 +43,11 @@ class DbSyncServiceProvider extends ServiceProvider
             __DIR__.'/../database/migrations' => database_path('migrations'),
         ], 'db-sync-migrations');
 
+        // Publish views
+        $this->publishes([
+            __DIR__.'/../resources/views' => resource_path('views/vendor/db-sync'),
+        ], 'db-sync-views');
+
         // Load migrations
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
 
@@ -52,14 +57,12 @@ class DbSyncServiceProvider extends ServiceProvider
             $this->loadViewsFrom(__DIR__.'/../resources/views', 'db-sync');
         }
 
-        // Register commands
-        if ($this->app->runningInConsole()) {
-            $this->commands([
-                Commands\SyncCommand::class,
-                Commands\BackupCommand::class,
-                Commands\RestoreCommand::class,
-                Commands\BackupCleanupCommand::class,
-            ]);
-        }
+        // Register commands (always, so Artisan::call() works from web requests too)
+        $this->commands([
+            Commands\SyncCommand::class,
+            Commands\BackupCommand::class,
+            Commands\RestoreCommand::class,
+            Commands\BackupCleanupCommand::class,
+        ]);
     }
 }

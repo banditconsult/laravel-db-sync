@@ -109,6 +109,10 @@ return [
     'backup_retention_days' => 7,
     'backup_path' => storage_path('db-backups'),
 
+    // Full path to mysqldump binary. Set this if PHP can't find mysqldump in its PATH.
+    // e.g. '/usr/local/bin/mysqldump' or '/Users/you/Library/Application Support/Herd/bin/mysqldump'
+    'mysqldump_path' => env('DB_SYNC_MYSQLDUMP_PATH', 'mysqldump'),
+
     /*
     |--------------------------------------------------------------------------
     | Performance Settings
@@ -151,12 +155,30 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Queue Settings
+    |--------------------------------------------------------------------------
+    | Jobs are dispatched to the queue named below. Set the connection to
+    | 'database' (default), 'redis', or any other configured driver.
+    | The worker is managed from the Web UI (/db-sync) or via the CLI.
+    |
+    | Required: QUEUE_CONNECTION must NOT be 'sync' for background processing.
+    | Recommended .env: QUEUE_CONNECTION=database
+    */
+    'queue' => [
+        'connection' => env('DB_SYNC_QUEUE_CONNECTION', env('QUEUE_CONNECTION', 'database')),
+        'name'       => env('DB_SYNC_QUEUE_NAME', 'db-sync'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | UI Settings
     |--------------------------------------------------------------------------
     */
     'ui' => [
         'enabled' => true,
         'route_prefix' => 'db-sync',
-        'middleware' => ['web', 'auth'], // Add your auth middleware
+        'middleware' => ['web', 'auth'],
+        // Override with your own layout: e.g. 'layouts.app'
+        'layout' => null,
     ],
 ];

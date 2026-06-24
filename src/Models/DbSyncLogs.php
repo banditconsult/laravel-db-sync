@@ -1,9 +1,9 @@
 <?php
 
-namespace banditconsult\DbSync\Models;
+namespace BanditConsult\DbSync\Models;
 
-use banditconsult\DbSync\Enums\SyncDirection;
-use banditconsult\DbSync\Enums\SyncStatus;
+use BanditConsult\DbSync\Enums\SyncDirection;
+use BanditConsult\DbSync\Enums\SyncStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 

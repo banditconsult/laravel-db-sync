@@ -13,7 +13,11 @@ return new class extends Migration
     {
         Schema::create('db_sync_backups', function (Blueprint $table) {
             $table->uuid('id')->primary();
-            $table->
+            $table->string('connection');
+            $table->string('file_path');
+            $table->unsignedBigInteger('file_size')->default(0);
+            $table->json('tables')->nullable();
+            $table->string('type')->default('manual');
             $table->timestamps();
         });
     }

@@ -14,7 +14,7 @@ class SyncEngine
 
     protected BackupManager $backupManager;
     protected ConflictResolver $conflictResolver;
-    protected ?callable $logger = null;
+    protected $logger = null;
 
     protected array $excludeTables = [];
     protected array $includeTables = [];
@@ -105,7 +105,7 @@ class SyncEngine
         // Create backup before sync if enabled
         if ($createBackup && config('db-sync.backup_before_sync', true)) {
             $this->log('Creating backup before sync...');
-            $this->backupManager->backup($targetConnection, 'pre-sync');
+            $this->backupManager->backup($targetConnection, 'pre-sync-from-production');
         }
 
         // If syncing from production, use backup file approach
