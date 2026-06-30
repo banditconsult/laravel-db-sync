@@ -462,6 +462,12 @@ class DbSyncController extends Controller
         return response()->json(['message' => 'Job cancelled.']);
     }
 
+    public function queueClearFailed(): \Illuminate\Http\JsonResponse
+    {
+        DB::table('failed_jobs')->where('queue', $this->queueName())->delete();
+        return response()->json(['message' => 'Failed jobs cleared.']);
+    }
+
     // -------------------------------------------------------------------------
     // Private: worker helpers
     // -------------------------------------------------------------------------

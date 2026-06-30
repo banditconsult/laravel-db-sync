@@ -495,9 +495,12 @@ class SyncEngine
         $modifiedSqlFile = $sqlFile . '.modified';
         file_put_contents($modifiedSqlFile, $sql);
 
+        $mysqlBin = escapeshellarg(str_replace('mysqldump', 'mysql', config('db-sync.mysqldump_path', 'mysql')));
+
         $command = sprintf(
-            'MYSQL_PWD=%s mysql --host=%s --port=%s --user=%s %s < %s 2>&1',
+            'MYSQL_PWD=%s %s --host=%s --port=%s --user=%s %s < %s 2>&1',
             escapeshellarg($config['password'] ?? ''),
+            $mysqlBin,
             escapeshellarg($config['host']),
             escapeshellarg($config['port'] ?? 3306),
             escapeshellarg($config['username']),
