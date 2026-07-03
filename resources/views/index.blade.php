@@ -45,7 +45,10 @@
                 </button>
                 <div x-show="errOpen" @click.outside="errOpen = false" x-cloak
                     class="absolute left-0 top-8 z-50 w-96 bg-zinc-900 border border-red-900 rounded-xl shadow-2xl p-4 space-y-3">
-                    <h4 class="text-xs font-semibold text-red-400 uppercase tracking-wide">Recent failures</h4>
+                    <div class="flex items-center justify-between">
+                        <h4 class="text-xs font-semibold text-red-400 uppercase tracking-wide">Recent failures</h4>
+                        <button @click="clearFailed()" class="text-xs text-zinc-500 hover:text-zinc-300 transition">Clear all</button>
+                    </div>
                     <template x-for="f in failed" :key="f.uuid">
                         <div class="text-xs border-t border-zinc-800 pt-2 first:border-0 first:pt-0">
                             <div class="font-semibold text-zinc-200" x-text="f.job"></div>
@@ -214,6 +217,14 @@ function dbSyncQueue() {
             this.pendingJobs = this.pendingJobs.filter(j => j.id !== id);
             this.pending = this.pendingJobs.length;
             if (this.pending === 0) this.showJobs = false;
+        },
+
+        async clearFailed() {
+            await fetch('{{ route('db-sync.queue.clear-failed') }}', {
+                method: 'DELETE',
+                headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Content-Type': 'application/json' },
+            });
+            this.failed = [];
         },
 
         async dispatch(env) {
